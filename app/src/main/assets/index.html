@@ -2310,6 +2310,7 @@
     stats: {
       totalMinutes: 0,
       totalSessions: 0,
+      sessionsByDay: {},
       xp: 0,
       streak: 0,
       lastDate: null,
@@ -2624,6 +2625,8 @@
     state.stats.totalSessions += 1;
     state.stats.xp += mins * 4 + 15;
     state.stats.history[key] = (state.stats.history[key] || 0) + mins;
+    if (!state.stats.sessionsByDay) state.stats.sessionsByDay = {};
+    state.stats.sessionsByDay[key] = (state.stats.sessionsByDay[key] || 0) + 1;
 
     if (state.stats.lastDate !== key) {
       const y = new Date();
@@ -3658,6 +3661,17 @@
     }
   };
 
+  window.kairoxGetFocusProgress = function() {
+    const key = todayKey();
+    return {
+      totalFocusSeconds: (state.stats.totalMinutes || 0) * 60,
+      todayFocusMinutes: (state.stats.history[key] || 0),
+      todaySessions: (state.stats.sessionsByDay && state.stats.sessionsByDay[key]) || 0,
+      running: running,
+      endTime: endTimestamp
+    };
+  };
+
 })();
 </script>
 
@@ -4012,11 +4026,8 @@
     updateSummitCrownUI(s);
   }
   function getTotalFocusSeconds() {
-    const st = window.state;
-    if (st && typeof st.totalFocusSeconds === 'number') return st.totalFocusSeconds;
-    if (st && st.stats && typeof st.stats.totalSeconds === 'number') return st.stats.totalSeconds;
-    if (st && st.stats && typeof st.stats.totalMinutes === 'number') return st.stats.totalMinutes * 60;
-    return 0;
+    const progress = window.kairoxGetFocusProgress ? window.kairoxGetFocusProgress() : null;
+    return progress && Number.isFinite(progress.totalFocusSeconds) ? progress.totalFocusSeconds : 0;
   }
   function updateSummitCrownUI(s) {
     const summit = s || loadSummitState();
@@ -4149,12 +4160,14 @@
   // Periodically sync daily quest progress from focus/sounds
   setInterval(() => {
     const s = loadSummitState();
-    const st = window.state;
-    if (st && st.running) {
+    const progress = window.kairoxGetFocusProgress ? window.kairoxGetFocusProgress() : null;
+    if (progress && progress.running) {
       enableKeepAlive();
-      if (st.endTime && Date.now() >= st.endTime) fireReliableAlarm();
+      if (progress.endTime && Date.now() >= progress.endTime) fireReliableAlarm();
     }
-    const todayMin = (st && st.todayFocusSeconds) ? Math.floor(st.todayFocusSeconds / 60) : (st && st.stats && st.stats.history ? (st.stats.history[todayKey()] || 0) : 0);
+    const todayMin = progress ? progress.todayFocusMinutes : 0;
+    s.quests.pomo2.progress = Math.max(s.quests.pomo2.progress, progress ? progress.todaySessions : 0);
+    if (s.quests.pomo2.progress >= 2) s.quests.pomo2.done = true;
     s.quests.focus60.progress = Math.max(s.quests.focus60.progress, todayMin);
     if (s.quests.focus60.progress >= 60) s.quests.focus60.done = true;
     const anySoundOn = Array.from(document.querySelectorAll('input[type="range"]')).some(r => Number(r.value) > 0);
