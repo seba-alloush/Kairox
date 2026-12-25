@@ -73,17 +73,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Deprecated("Deprecated in Android API 33; retained for compatibility")
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS &&
-            (grantResults.isEmpty() || grantResults[0] != PackageManager.PERMISSION_GRANTED)) {
-            Toast.makeText(this, "فعّلي إذن الإشعارات من إعدادات Kairox ليظهر تنبيه انتهاء المؤقّت", Toast.LENGTH_LONG).show()
-        }
-    }
-
     private fun canScheduleExactAlarms(): Boolean {
         if (Build.VERSION.SDK_INT < 31) return true
         return try {
