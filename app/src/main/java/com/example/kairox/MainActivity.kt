@@ -55,12 +55,24 @@ class MainActivity : ComponentActivity() {
 
     private fun syncTimerToWebView() {
         if (!::webView.isInitialized) return
+        val completionId = prefs.getString(KEY_PENDING_COMPLETION_ID, null)
+        if (!completionId.isNullOrBlank()) {
+            val completedMode = prefs.getString(KEY_PENDING_COMPLETION_MODE, "focus") ?: "focus"
+            val minutes = prefs.getInt(KEY_PENDING_COMPLETION_MINUTES, 25).coerceAtLeast(1)
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.onNativeTimerCompleted && window.onNativeTimerCompleted('$completionId', $minutes, '$completedMode')",
+                    null
+                )
+            }
+            return
+        }
         val end = prefs.getLong(KEY_END, 0L)
         if (end <= 0L) return
         val mode = prefs.getString(KEY_MODE, "focus") ?: "focus"
         webView.post {
             webView.evaluateJavascript(
-                "window.onNativeTimerSync && window.onNativeTimerSync($end, ${System.currentTimeMillis()}, '${mode}')",
+                "window.onNativeTimerSync && window.onNativeTimerSync($end, ${System.currentTimeMillis()}, '$mode')",
                 null
             )
         }
@@ -107,12 +119,12 @@ class MainActivity : ComponentActivity() {
 
     inner class KairoxNative {
         @JavascriptInterface
-        fun scheduleAlarm(endTimeMs: Long, mode: String): Boolean {
+        fun scheduleAlarm(endTimeMs: Long, mode: String, focusMinutes: Int): Boolean {
             if (endTimeMs <= System.currentTimeMillis()) return false
             val safeMode = if (mode == "focus") "focus" else "break"
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pending = alarmPendingIntent(safeMode)
-            prefs.edit().putLong(KEY_END, endTimeMs).putString(KEY_MODE, safeMode).apply()
+            prefs.edit().putLong(KEY_END, endTimeMs).putString(KEY_MODE, safeMode).putInt(KEY_FOCUS_MINUTES, focusMinutes.coerceIn(1, 240)).apply()
 
             var exactScheduled = canScheduleExactAlarms()
             val scheduled = try {
@@ -157,6 +169,15 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun acknowledgeCompletion(completionId: String): Boolean {
+            if (prefs.getString(KEY_PENDING_COMPLETION_ID, null) != completionId) return false
+            prefs.edit().remove(KEY_PENDING_COMPLETION_ID)
+                .remove(KEY_PENDING_COMPLETION_MODE)
+                .remove(KEY_PENDING_COMPLETION_MINUTES).apply()
+            return true
+        }
+
+        @JavascriptInterface
         fun cancelAlarm(): Boolean {
             val hadAlarm = prefs.contains(KEY_END)
             val manager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -188,6 +209,10 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val KEY_END = "end_time_ms"
         const val KEY_MODE = "timer_mode"
+        const val KEY_FOCUS_MINUTES = "focus_minutes"
+        const val KEY_PENDING_COMPLETION_ID = "pending_completion_id"
+        const val KEY_PENDING_COMPLETION_MODE = "pending_completion_mode"
+        const val KEY_PENDING_COMPLETION_MINUTES = "pending_completion_minutes"
         private const val REQUEST_NOTIFICATIONS = 1001
     }
 }

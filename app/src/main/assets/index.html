@@ -3553,7 +3553,7 @@
     const alarmKey = Math.floor(nativeEnd) + ':' + nativeMode;
     if (alarmKey === kairoxLastNativeAlarmKey) return;
     try {
-      const accepted = window.KairoxNative.scheduleAlarm(Math.floor(nativeEnd), nativeMode);
+      const accepted = window.KairoxNative.scheduleAlarm(Math.floor(nativeEnd), nativeMode, nativeMode === 'focus' ? state.durations.focus : state.durations.short);
       if (accepted === false) {
         kairoxLastNativeAlarmKey = null;
         console.warn('Android did not accept the Kairox alarm request');
@@ -3598,6 +3598,30 @@
     if (running) kairoxNativeSchedule();
     else kairoxNativeCancel();
     return result;
+  };
+
+  window.onNativeTimerCompleted = function(completionId, minutes, mode) {
+    try {
+      if (mode !== 'focus' || !completionId || !window.KairoxNative) return;
+      const key = 'kairox_completed_' + String(completionId);
+      if (localStorage.getItem(key) === '1') {
+        window.KairoxNative.acknowledgeCompletion(String(completionId));
+        return;
+      }
+      running = false;
+      clearInterval(timerInterval);
+      releaseWakeLock();
+      state.mode = 'pomodoro';
+      state.phase = 'short';
+      remainingSec = Math.max(1, state.durations.short) * 60;
+      elapsedSec = 0;
+      recordFocusMinutes(Math.max(1, Number(minutes) || state.durations.focus));
+      localStorage.setItem(key, '1');
+      renderTimer();
+      window.KairoxNative.acknowledgeCompletion(String(completionId));
+    } catch (e) {
+      console.error('Kairox background completion processing failed', e);
+    }
   };
 
   window.onNativeTimerSync = function(endMs, nowMs, mode) {

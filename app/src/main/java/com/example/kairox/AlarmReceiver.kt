@@ -87,8 +87,20 @@ class AlarmReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
         }
 
-        context.getSharedPreferences("kairox_timer", Context.MODE_PRIVATE)
-            .edit().remove(MainActivity.KEY_END).remove(MainActivity.KEY_MODE).apply()
+        val prefs = context.getSharedPreferences("kairox_timer", Context.MODE_PRIVATE)
+        val completedAt = prefs.getLong(MainActivity.KEY_END, 0L)
+        if (mode == "focus" && completedAt > 0L) {
+            val minutes = prefs.getInt(MainActivity.KEY_FOCUS_MINUTES, 25).coerceAtLeast(1)
+            prefs.edit()
+                .putString(MainActivity.KEY_PENDING_COMPLETION_ID, completedAt.toString())
+                .putString(MainActivity.KEY_PENDING_COMPLETION_MODE, mode)
+                .putInt(MainActivity.KEY_PENDING_COMPLETION_MINUTES, minutes)
+                .remove(MainActivity.KEY_END)
+                .remove(MainActivity.KEY_MODE)
+                .apply()
+        } else {
+            prefs.edit().remove(MainActivity.KEY_END).remove(MainActivity.KEY_MODE).apply()
+        }
     }
 
     companion object {
