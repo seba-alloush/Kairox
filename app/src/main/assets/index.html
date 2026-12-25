@@ -2306,6 +2306,7 @@
     brainDump: '',
     activeTaskId: null,
     tasks: [],
+    nativeCompletionIds: [],
     stats: {
       totalMinutes: 0,
       totalSessions: 0,
@@ -2609,8 +2610,15 @@
     }
   }
 
-  function recordFocusMinutes(mins) {
-    if (mins <= 0) return;
+  function recordFocusMinutes(mins, completionId) {
+    if (mins <= 0) return false;
+    const completionKey = completionId ? String(completionId) : null;
+    if (completionKey) {
+      if (!Array.isArray(state.nativeCompletionIds)) state.nativeCompletionIds = [];
+      if (state.nativeCompletionIds.includes(completionKey)) return false;
+      state.nativeCompletionIds.push(completionKey);
+      if (state.nativeCompletionIds.length > 200) state.nativeCompletionIds.splice(0, state.nativeCompletionIds.length - 200);
+    }
     const key = todayKey();
     state.stats.totalMinutes += mins;
     state.stats.totalSessions += 1;
@@ -2633,6 +2641,7 @@
     saveState();
     renderStats();
     renderTasks();
+    return true;
   }
 
   function startStop() {
@@ -3505,8 +3514,8 @@
   // Hook into focus completion to display the celebratory quote modal
   const _origRecordFocusForQuote = recordFocusMinutes;
   recordFocusMinutes = function(mins) {
-    _origRecordFocusForQuote.apply(this, arguments);
-    if (mins > 0) {
+    const recorded = _origRecordFocusForQuote.apply(this, arguments);
+    if (mins > 0 && recorded !== false) {
       const modal = $('#celebrationModal');
       if (modal) {
         modal.dataset.mins = String(mins);
@@ -3514,6 +3523,7 @@
       }
       openCelebrationModal(mins);
     }
+    return recorded;
   };
 
   // Init
@@ -3615,7 +3625,7 @@
       state.phase = 'short';
       remainingSec = Math.max(1, state.durations.short) * 60;
       elapsedSec = 0;
-      recordFocusMinutes(Math.max(1, Number(minutes) || state.durations.focus));
+      recordFocusMinutes(Math.max(1, Number(minutes) || state.durations.focus), String(completionId));
       localStorage.setItem(key, '1');
       renderTimer();
       window.KairoxNative.acknowledgeCompletion(String(completionId));
@@ -4005,6 +4015,7 @@
     const st = window.state;
     if (st && typeof st.totalFocusSeconds === 'number') return st.totalFocusSeconds;
     if (st && st.stats && typeof st.stats.totalSeconds === 'number') return st.stats.totalSeconds;
+    if (st && st.stats && typeof st.stats.totalMinutes === 'number') return st.stats.totalMinutes * 60;
     return 0;
   }
   function updateSummitCrownUI(s) {
@@ -4143,7 +4154,7 @@
       enableKeepAlive();
       if (st.endTime && Date.now() >= st.endTime) fireReliableAlarm();
     }
-    const todayMin = (st && st.todayFocusSeconds) ? Math.floor(st.todayFocusSeconds / 60) : 0;
+    const todayMin = (st && st.todayFocusSeconds) ? Math.floor(st.todayFocusSeconds / 60) : (st && st.stats && st.stats.history ? (st.stats.history[todayKey()] || 0) : 0);
     s.quests.focus60.progress = Math.max(s.quests.focus60.progress, todayMin);
     if (s.quests.focus60.progress >= 60) s.quests.focus60.done = true;
     const anySoundOn = Array.from(document.querySelectorAll('input[type="range"]')).some(r => Number(r.value) > 0);
