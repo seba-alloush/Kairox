@@ -2681,7 +2681,7 @@
         playChime();
         notifySessionEnd('Kairox', state.phase === 'focus' ? t('sessionDone') : t('breakDone'));
         if (state.phase === 'focus') {
-          recordFocusMinutes(state.durations.focus);
+          recordFocusMinutes(state.durations.focus, String(endTimestamp));
           showToast(t('sessionDone'));
           state.phase = 'short';
           remainingSec = state.durations.short * 60;
@@ -3107,7 +3107,7 @@
           }
         } catch (e) {}
         if (state.phase === 'focus') {
-          recordFocusMinutes(state.durations.focus);
+          recordFocusMinutes(state.durations.focus, String(endTimestamp));
           showToast(t('sessionDone'));
           state.phase = 'short';
           remainingSec = state.durations.short * 60;
