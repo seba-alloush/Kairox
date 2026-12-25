@@ -3522,27 +3522,55 @@
   syncDurationInputs();
   applyLanguage();
 
-  // Android native alarm integration. Keep the web timer as the source of UI state,
-  // while Android owns the background wake-up alarm.
+  // Android owns the background alarm; WebView remains the source of timer UI state.
+  let kairoxLastNativeAlarmKey = null;
+
   function kairoxNativeCancel() {
-    try { if (window.KairoxNative) window.KairoxNative.cancelAlarm(); } catch (e) {}
-  }
-  function kairoxNativeSchedule() {
+    const hadAlarm = kairoxLastNativeAlarmKey !== null;
     try {
-      if (!window.KairoxNative || !running || state.mode === 'flowtime') return;
-      const nativeEnd = (typeof endTime !== 'undefined' && endTime > Date.now())
-        ? endTime : (Date.now() + Math.max(0, remainingSec) * 1000);
-      const nativeMode = state.phase === 'focus' ? 'focus' : 'break';
-      if (nativeEnd > Date.now()) window.KairoxNative.scheduleAlarm(Math.floor(nativeEnd), nativeMode);
-    } catch (e) {}
+      if (hadAlarm && window.KairoxNative) window.KairoxNative.cancelAlarm();
+    } catch (e) {
+      console.warn('Kairox native alarm cancellation failed', e);
+    } finally {
+      kairoxLastNativeAlarmKey = null;
+    }
+  }
+
+  function kairoxNativeSchedule() {
+    if (!window.KairoxNative) return;
+    if (!running || state.mode === 'flowtime') {
+      kairoxNativeCancel();
+      return;
+    }
+    const now = Date.now();
+    const nativeEnd = (typeof endTime !== 'undefined' && endTime > now)
+      ? endTime
+      : (typeof endTimestamp !== 'undefined' && endTimestamp > now
+        ? endTimestamp : now + Math.max(0, remainingSec) * 1000);
+    const nativeMode = state.phase === 'focus' ? 'focus' : 'break';
+    if (!Number.isFinite(nativeEnd) || nativeEnd <= now) return;
+
+    const alarmKey = Math.floor(nativeEnd) + ':' + nativeMode;
+    if (alarmKey === kairoxLastNativeAlarmKey) return;
+    try {
+      const accepted = window.KairoxNative.scheduleAlarm(Math.floor(nativeEnd), nativeMode);
+      if (accepted === false) {
+        kairoxLastNativeAlarmKey = null;
+        console.warn('Android did not accept the Kairox alarm request');
+      } else {
+        kairoxLastNativeAlarmKey = alarmKey;
+      }
+    } catch (e) {
+      kairoxLastNativeAlarmKey = null;
+      console.error('Kairox native alarm scheduling failed', e);
+    }
   }
 
   const kairoxOriginalStartStop = startStop;
   startStop = function() {
-    const wasRunning = running;
     const result = kairoxOriginalStartStop.apply(this, arguments);
-    if (wasRunning && !running) kairoxNativeCancel();
-    else if (!wasRunning && running) kairoxNativeSchedule();
+    if (running) kairoxNativeSchedule();
+    else kairoxNativeCancel();
     return result;
   };
   const playPauseButton = document.getElementById('playPauseBtn');
@@ -3550,9 +3578,10 @@
 
   const kairoxOriginalTick = tick;
   tick = function() {
-    const wasRunning = running;
     const result = kairoxOriginalTick.apply(this, arguments);
-    if (wasRunning && !running) kairoxNativeCancel();
+    // Also catches automatic focus/break transitions and reschedules the next phase.
+    if (running) kairoxNativeSchedule();
+    else kairoxNativeCancel();
     return result;
   };
 
@@ -3589,7 +3618,10 @@
       requestWakeLock();
       timerInterval = setInterval(tick, 250);
       renderTimer();
-    } catch (e) {}
+      kairoxNativeSchedule();
+    } catch (e) {
+      console.error('Kairox native timer sync failed', e);
+    }
   };
 
 })();

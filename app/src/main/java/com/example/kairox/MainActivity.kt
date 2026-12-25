@@ -2,16 +2,20 @@ package com.example.kairox
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -19,9 +23,14 @@ import androidx.core.content.ContextCompat
 class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("kairox_timer", Context.MODE_PRIVATE) }
+    @Volatile private var exactAlarmPromptShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         requestNotificationPermission()
         webView = WebView(this)
         setContentView(webView)
@@ -42,9 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         syncTimerToWebView()
-        checkExactAlarmCapability()
     }
-
 
     private fun syncTimerToWebView() {
         if (!::webView.isInitialized) return
@@ -62,29 +69,66 @@ class MainActivity : ComponentActivity() {
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
         }
     }
 
-    // Read-only capability check: never launches Settings or blocks app startup.
-    private fun checkExactAlarmCapability(): Boolean {
+    @Deprecated("Deprecated in Android API 33; retained for compatibility")
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS &&
+            (grantResults.isEmpty() || grantResults[0] != PackageManager.PERMISSION_GRANTED)) {
+            Toast.makeText(this, "فعّلي إذن الإشعارات من إعدادات Kairox ليظهر تنبيه انتهاء المؤقّت", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun canScheduleExactAlarms(): Boolean {
         if (Build.VERSION.SDK_INT < 31) return true
         return try {
             (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-        } catch (_: Exception) { false }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun showExactAlarmFallbackPrompt() {
+        if (exactAlarmPromptShown || isFinishing || isDestroyed) return
+        exactAlarmPromptShown = true
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(this)
+                .setTitle("السماح بالمنبّهات الدقيقة")
+                .setMessage("تم ضبط منبّه بديل، لكن Android قد يؤخره. للسماح بوصول المنبّه في موعده، فعّلي «السماح بضبط المنبّهات» لتطبيق Kairox من الإعدادات.")
+                .setPositiveButton("فتح الإعدادات") { _, _ ->
+                    try {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:$packageName")))
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "افتحي إعدادات Kairox وفعّلي المنبّهات الدقيقة", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("متابعة بالمنبّه البديل", null)
+                .show()
+        }
     }
 
     inner class KairoxNative {
         @JavascriptInterface
-        fun scheduleAlarm(endTimeMs: Long, mode: String) {
-            if (endTimeMs <= System.currentTimeMillis()) return
+        fun scheduleAlarm(endTimeMs: Long, mode: String): Boolean {
+            if (endTimeMs <= System.currentTimeMillis()) return false
             val safeMode = if (mode == "focus") "focus" else "break"
-            prefs.edit().putLong(KEY_END, endTimeMs).putString(KEY_MODE, safeMode).apply()
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pending = alarmPendingIntent(safeMode)
-            try {
+            prefs.edit().putLong(KEY_END, endTimeMs).putString(KEY_MODE, safeMode).apply()
+
+            var exactScheduled = canScheduleExactAlarms()
+            val scheduled = try {
                 if (Build.VERSION.SDK_INT >= 23) {
-                    if (Build.VERSION.SDK_INT >= 31 && !checkExactAlarmCapability()) {
+                    if (Build.VERSION.SDK_INT >= 31 && !exactScheduled) {
                         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endTimeMs, pending)
                     } else {
                         alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endTimeMs, pending)
@@ -92,21 +136,55 @@ class MainActivity : ComponentActivity() {
                 } else {
                     alarmManager.setExact(AlarmManager.RTC_WAKEUP, endTimeMs, pending)
                 }
+                true
             } catch (_: SecurityException) {
-                try { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endTimeMs, pending) }
-                catch (_: Exception) { alarmManager.set(AlarmManager.RTC_WAKEUP, endTimeMs, pending) }
+                exactScheduled = false
+                try {
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endTimeMs, pending)
+                    } else {
+                        alarmManager.set(AlarmManager.RTC_WAKEUP, endTimeMs, pending)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             } catch (_: Exception) {
-                try { alarmManager.set(AlarmManager.RTC_WAKEUP, endTimeMs, pending) } catch (_: Exception) {}
+                false
             }
+
+            runOnUiThread {
+                if (scheduled && exactScheduled) {
+                    Toast.makeText(this@MainActivity, "تم ضبط المنبّه", Toast.LENGTH_SHORT).show()
+                } else if (scheduled) {
+                    Toast.makeText(this@MainActivity, "تم ضبط منبّه بديل؛ قد يتأخر", Toast.LENGTH_LONG).show()
+                    showExactAlarmFallbackPrompt()
+                } else {
+                    Toast.makeText(this@MainActivity, "تعذّر ضبط المنبّه. تحققي من أذونات التطبيق.", Toast.LENGTH_LONG).show()
+                }
+            }
+            if (!scheduled) prefs.edit().remove(KEY_END).remove(KEY_MODE).apply()
+            return scheduled
         }
 
         @JavascriptInterface
-        fun cancelAlarm() {
+        fun cancelAlarm(): Boolean {
+            val hadAlarm = prefs.contains(KEY_END)
             val manager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            try { manager.cancel(alarmPendingIntent(prefs.getString(KEY_MODE, "focus") ?: "focus")) } catch (_: Exception) {}
-            try { manager.cancel(alarmPendingIntent("focus")) } catch (_: Exception) {}
-            try { manager.cancel(alarmPendingIntent("break")) } catch (_: Exception) {}
+            val cancelled = try {
+                manager.cancel(alarmPendingIntent("focus"))
+                manager.cancel(alarmPendingIntent("break"))
+                true
+            } catch (_: Exception) {
+                false
+            }
             prefs.edit().remove(KEY_END).remove(KEY_MODE).apply()
+            if (hadAlarm) runOnUiThread {
+                Toast.makeText(this@MainActivity,
+                    if (cancelled) "تم إلغاء المنبّه" else "تعذّر إلغاء المنبّه",
+                    Toast.LENGTH_SHORT).show()
+            }
+            return cancelled
         }
     }
 
@@ -121,5 +199,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val KEY_END = "end_time_ms"
         const val KEY_MODE = "timer_mode"
+        private const val REQUEST_NOTIFICATIONS = 1001
     }
 }
