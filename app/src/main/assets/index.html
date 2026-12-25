@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#080b14"><title>Kairox</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#18223b,#080b14 58%);color:#f3f5ff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:22px}.app{width:min(100%,460px);text-align:center}.brand{font-size:13px;letter-spacing:5px;color:#8da7ff;font-weight:800}.tag{color:#8792ad;font-size:13px;margin:10px 0 32px}.tabs{display:flex;gap:8px;justify-content:center;margin-bottom:26px}.tabs button,.actions button{border:1px solid #29334c;background:#11182a;color:#cbd5f5;border-radius:14px;padding:12px 18px;font:inherit}.tabs button.active{background:#263b70;border-color:#7896ff;color:white}.dial{width:min(76vw,310px);aspect-ratio:1;border-radius:50%;margin:0 auto 24px;display:grid;place-items:center;background:conic-gradient(#89a4ff var(--progress,0%),#263149 0);padding:9px;box-shadow:0 18px 70px #0008}.inner{width:100%;height:100%;border-radius:50%;background:#0d1424;display:grid;place-content:center;gap:8px}.time{font-size:clamp(48px,15vw,70px);font-weight:750;letter-spacing:-3px;font-variant-numeric:tabular-nums}.phase{font-size:13px;color:#aab8df}.hint{color:#74819e;font-size:12px;margin:20px}.actions{display:flex;justify-content:center;gap:10px}.actions .primary{background:#7896ff;color:#081020;border:0;font-weight:800;min-width:140px}.settings{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:24px;color:#aab8df;font-size:13px}.settings input{width:68px;padding:9px;border-radius:10px;border:1px solid #29334c;background:#10182a;color:white;text-align:center;font:inherit}.foot{color:#596681;font-size:11px;margin-top:38px}
+</style></head><body><main class="app"><div class="brand">K A I R O X</div><div class="tag">مساحة هادئة للتركيز العميق</div>
+<div class="tabs"><button class="active" id="focusTab">تركيز</button><button id="breakTab">استراحة</button></div>
+<div class="dial" id="dial"><div class="inner"><div class="phase" id="phase">جلسة تركيز</div><div class="time" id="time">25:00</div><div class="phase" id="status">جاهز للبدء</div></div></div>
+<div class="actions"><button id="reset">إعادة</button><button class="primary" id="toggle">ابدأ</button></div>
+<div class="settings"><label for="minutes">المدة بالدقائق</label><input id="minutes" type="number" min="1" max="180" value="25"></div>
+<div class="hint">سيصلك تنبيه عند انتهاء الوقت حتى لو كان التطبيق بالخلفية.</div><div class="foot">KAIROX · FOCUS WITH INTENTION</div></main>
+<script>
+const $=id=>document.getElementById(id);let phase='focus',duration=1500,remaining=1500,running=false,interval=null,endAt=0;
+function render(){const m=Math.floor(remaining/60),s=remaining%60;$('time').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');$('phase').textContent=phase==='focus'?'جلسة تركيز':'وقت الاستراحة';$('status').textContent=running?'جارٍ العدّ':'جاهز للبدء';$('toggle').textContent=running?'إيقاف مؤقت':'ابدأ';$('dial').style.setProperty('--progress',((duration-remaining)/duration*100)+'%');$('focusTab').classList.toggle('active',phase==='focus');$('breakTab').classList.toggle('active',phase==='break')}
+function cancelNative(){try{if(window.KairoxNative)KairoxNative.cancelAlarm()}catch(e){}}
+function scheduleNative(){try{if(window.KairoxNative)KairoxNative.scheduleAlarm(endAt,phase)}catch(e){}}
+function stop(){running=false;clearInterval(interval);cancelNative();render()}
+function tick(){remaining=Math.max(0,Math.ceil((endAt-Date.now())/1000));if(remaining<=0){stop();$('status').textContent='انتهى الوقت!';try{if(navigator.vibrate)navigator.vibrate([300,150,300])}catch(e){};return}render()}
+function start(){if(running){stop();return}if(remaining<=0)remaining=duration;running=true;endAt=Date.now()+remaining*1000;scheduleNative();interval=setInterval(tick,250);render()}
+$('toggle').onclick=start;$('reset').onclick=()=>{stop();remaining=duration;render()};$('focusTab').onclick=()=>changePhase('focus');$('breakTab').onclick=()=>changePhase('break');
+function changePhase(p){stop();phase=p;duration=(Number($('minutes').value)||25)*60;remaining=duration;render()}
+$('minutes').onchange=()=>{duration=Math.max(60,Math.min(10800,(Number($('minutes').value)||25)*60));$('minutes').value=duration/60;if(!running){remaining=duration;render()}};
+window.onNativeTimerSync=(endMs,nowMs,mode)=>{if(Number(endMs)>Number(nowMs)){phase=mode==='focus'?'focus':'break';endAt=Number(endMs);duration=Math.max(remaining,Math.ceil((endAt-nowMs)/1000));remaining=Math.max(1,Math.ceil((endAt-nowMs)/1000));running=true;clearInterval(interval);interval=setInterval(tick,250);render()}};
+render();
+</script></body></html>
