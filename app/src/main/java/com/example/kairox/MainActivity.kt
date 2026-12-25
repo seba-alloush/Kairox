@@ -29,24 +29,34 @@ class MainActivity : ComponentActivity() {
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.webChromeClient = WebChromeClient()
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                syncTimerToWebView()
+            }
+        }
         webView.addJavascriptInterface(KairoxNative(), "KairoxNative")
         webView.loadUrl("file:///android_asset/index.html")
     }
 
     override fun onResume() {
         super.onResume()
-        if (::webView.isInitialized) {
-            val end = prefs.getLong(KEY_END, 0L)
-            val mode = prefs.getString(KEY_MODE, "focus") ?: "focus"
-            if (end > 0L) webView.post {
-                webView.evaluateJavascript(
-                    "window.onNativeTimerSync && window.onNativeTimerSync($end, ${System.currentTimeMillis()}, '${mode}')",
-                    null
-                )
-            }
-        }
+        syncTimerToWebView()
         checkExactAlarmCapability()
+    }
+
+
+    private fun syncTimerToWebView() {
+        if (!::webView.isInitialized) return
+        val end = prefs.getLong(KEY_END, 0L)
+        if (end <= 0L) return
+        val mode = prefs.getString(KEY_MODE, "focus") ?: "focus"
+        webView.post {
+            webView.evaluateJavascript(
+                "window.onNativeTimerSync && window.onNativeTimerSync($end, ${System.currentTimeMillis()}, '${mode}')",
+                null
+            )
+        }
     }
 
     private fun requestNotificationPermission() {
