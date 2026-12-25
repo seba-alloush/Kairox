@@ -3521,6 +3521,77 @@
   syncSoundUI();
   syncDurationInputs();
   applyLanguage();
+
+  // Android native alarm integration. Keep the web timer as the source of UI state,
+  // while Android owns the background wake-up alarm.
+  function kairoxNativeCancel() {
+    try { if (window.KairoxNative) window.KairoxNative.cancelAlarm(); } catch (e) {}
+  }
+  function kairoxNativeSchedule() {
+    try {
+      if (!window.KairoxNative || !running || state.mode === 'flowtime') return;
+      const nativeEnd = (typeof endTime !== 'undefined' && endTime > Date.now())
+        ? endTime : (Date.now() + Math.max(0, remainingSec) * 1000);
+      const nativeMode = state.phase === 'focus' ? 'focus' : 'break';
+      if (nativeEnd > Date.now()) window.KairoxNative.scheduleAlarm(Math.floor(nativeEnd), nativeMode);
+    } catch (e) {}
+  }
+
+  const kairoxOriginalStartStop = startStop;
+  startStop = function() {
+    const wasRunning = running;
+    const result = kairoxOriginalStartStop.apply(this, arguments);
+    if (wasRunning && !running) kairoxNativeCancel();
+    else if (!wasRunning && running) kairoxNativeSchedule();
+    return result;
+  };
+  const playPauseButton = document.getElementById('playPauseBtn');
+  if (playPauseButton) playPauseButton.onclick = startStop;
+
+  const kairoxOriginalTick = tick;
+  tick = function() {
+    const wasRunning = running;
+    const result = kairoxOriginalTick.apply(this, arguments);
+    if (wasRunning && !running) kairoxNativeCancel();
+    return result;
+  };
+
+  const kairoxOriginalResetTimer = resetTimer;
+  resetTimer = function() {
+    const result = kairoxOriginalResetTimer.apply(this, arguments);
+    kairoxNativeCancel();
+    return result;
+  };
+
+  const kairoxOriginalSkipOrFinish = skipOrFinish;
+  skipOrFinish = function() {
+    const result = kairoxOriginalSkipOrFinish.apply(this, arguments);
+    if (running) kairoxNativeSchedule();
+    else kairoxNativeCancel();
+    return result;
+  };
+
+  window.onNativeTimerSync = function(endMs, nowMs, mode) {
+    try {
+      const end = Number(endMs);
+      const now = Number(nowMs) || Date.now();
+      if (!Number.isFinite(end) || end <= now || state.mode === 'flowtime') return;
+      running = false;
+      clearInterval(timerInterval);
+      releaseWakeLock();
+      state.mode = 'pomodoro';
+      state.phase = mode === 'focus' ? 'focus' : 'short';
+      endTime = end;
+      endTimestamp = end;
+      remainingSec = Math.max(0, Math.ceil((end - now) / 1000));
+      elapsedSec = 0;
+      running = true;
+      requestWakeLock();
+      timerInterval = setInterval(tick, 250);
+      renderTimer();
+    } catch (e) {}
+  };
+
 })();
 </script>
 
